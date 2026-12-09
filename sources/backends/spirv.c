@@ -3169,6 +3169,28 @@ static void write_constants(instructions_buffer *instructions) {
 	}
 }
 
+static uint32_t find_descriptor_set_index(descriptor_set_group *set_group, global_id global) {
+	uint32_t set_index = 0;
+
+	for (size_t group_index = 0; group_index < set_group->size; ++group_index) {
+		descriptor_set *set = set_group->values[group_index];
+
+		if (set->name == add_name("root_constants")) {
+			continue;
+		}
+
+		for (size_t global_index = 0; global_index < set->globals.size; ++global_index) {
+			if (set->globals.globals[global_index] == global) {
+				return set_index;
+			}
+		}
+
+		set_index += 1;
+	}
+
+	return 0;
+}
+
 static void assign_bindings(uint32_t *bindings, function *shader) {
 	descriptor_set_group *set_group = get_descriptor_set_group(shader->descriptor_set_group_index);
 
@@ -3300,6 +3322,7 @@ static void write_globals(instructions_buffer *decorations, instructions_buffer 
 	for (size_t i = 0; i < globals.size; ++i) {
 		global  *g       = get_global(globals.globals[i]);
 		uint32_t binding = bindings[globals.globals[i]];
+		uint32_t set     = find_descriptor_set_index(group, globals.globals[i]);
 
 		type   *t         = get_type(g->type);
 		type_id base_type = t->array_size > 0 ? t->base : g->type;
@@ -3313,7 +3336,7 @@ static void write_globals(instructions_buffer *decorations, instructions_buffer 
 			spirv_id spirv_var_id = convert_kong_index_to_spirv_id(g->var_index);
 			write_op_variable_preallocated(global_vars_block, spirv_sampler_pointer_type, spirv_var_id, STORAGE_CLASS_UNIFORM_CONSTANT);
 
-			write_op_decorate_value(decorations, spirv_var_id, DECORATION_DESCRIPTOR_SET, 0);
+			write_op_decorate_value(decorations, spirv_var_id, DECORATION_DESCRIPTOR_SET, set);
 			write_op_decorate_value(decorations, spirv_var_id, DECORATION_BINDING, binding);
 		}
 		else if (get_type(base_type)->tex_kind != TEXTURE_KIND_NONE) {
@@ -3338,7 +3361,7 @@ static void write_globals(instructions_buffer *decorations, instructions_buffer 
 					spirv_id spirv_var_id = convert_kong_index_to_spirv_id(g->var_index);
 					write_op_variable_preallocated(global_vars_block, image_pointer_type, spirv_var_id, STORAGE_CLASS_UNIFORM_CONSTANT);
 
-					write_op_decorate_value(decorations, spirv_var_id, DECORATION_DESCRIPTOR_SET, 0);
+					write_op_decorate_value(decorations, spirv_var_id, DECORATION_DESCRIPTOR_SET, set);
 					write_op_decorate_value(decorations, spirv_var_id, DECORATION_BINDING, binding);
 				}
 			}
@@ -3361,7 +3384,7 @@ static void write_globals(instructions_buffer *decorations, instructions_buffer 
 					spirv_id spirv_var_id = convert_kong_index_to_spirv_id(g->var_index);
 					write_op_variable_preallocated(global_vars_block, image_pointer_type, spirv_var_id, STORAGE_CLASS_UNIFORM_CONSTANT);
 
-					write_op_decorate_value(decorations, spirv_var_id, DECORATION_DESCRIPTOR_SET, 0);
+					write_op_decorate_value(decorations, spirv_var_id, DECORATION_DESCRIPTOR_SET, set);
 					write_op_decorate_value(decorations, spirv_var_id, DECORATION_BINDING, binding);
 				}
 			}
@@ -3384,7 +3407,7 @@ static void write_globals(instructions_buffer *decorations, instructions_buffer 
 					spirv_id spirv_var_id = convert_kong_index_to_spirv_id(g->var_index);
 					write_op_variable_preallocated(global_vars_block, image_pointer_type, spirv_var_id, STORAGE_CLASS_UNIFORM_CONSTANT);
 
-					write_op_decorate_value(decorations, spirv_var_id, DECORATION_DESCRIPTOR_SET, 0);
+					write_op_decorate_value(decorations, spirv_var_id, DECORATION_DESCRIPTOR_SET, set);
 					write_op_decorate_value(decorations, spirv_var_id, DECORATION_BINDING, binding);
 				}
 			}
@@ -3464,7 +3487,7 @@ static void write_globals(instructions_buffer *decorations, instructions_buffer 
 			write_op_decorate(decorations, struct_type, DECORATION_BLOCK);
 
 			if (!root_constant) {
-				write_op_decorate_value(decorations, spirv_var_id, DECORATION_DESCRIPTOR_SET, 0);
+				write_op_decorate_value(decorations, spirv_var_id, DECORATION_DESCRIPTOR_SET, set);
 				write_op_decorate_value(decorations, spirv_var_id, DECORATION_BINDING, binding);
 			}
 		}
