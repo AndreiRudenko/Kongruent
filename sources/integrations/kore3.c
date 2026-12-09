@@ -2725,6 +2725,35 @@ void kore3_export(char *directory, api_kind api) {
 				fprintf(output, "\t\t}\n");
 				fprintf(output, "\t}\n");
 			}
+			else if (api == API_OPENGL) {
+				fprintf(output, "\tfor (uint32_t update_index = 0; update_index < updates_count; ++update_index) {\n");
+				fprintf(output, "\t\tswitch (updates[update_index].kind) {\n");
+
+				for (size_t global_index = 0; global_index < set->globals.size; ++global_index) {
+					global *g = get_global(set->globals.globals[global_index]);
+
+					bool has_kind = !get_type(g->type)->built_in || g->type == bvh_type_id || is_texture(g->type) || is_sampler(g->type) ||
+					                get_type(g->type)->array_size != 0;
+					if (!has_kind) {
+						continue;
+					}
+
+					char set_name[256];
+					up_case(get_name(set->name), set_name);
+
+					char g_name[256];
+					up_case(get_name(g->name), g_name);
+
+					fprintf(output, "\t\tcase %s_SET_UPDATE_%s:\n", set_name, g_name);
+					if (!is_texture(g->type) || get_type(g->type)->array_size != UINT32_MAX) {
+						fprintf(output, "\t\t\tset->%s = updates[update_index].%s;\n", get_name(g->name), get_name(g->name));
+					}
+					fprintf(output, "\t\t\tbreak;\n");
+				}
+
+				fprintf(output, "\t\t}\n");
+				fprintf(output, "\t}\n");
+			}
 
 			fprintf(output, "}\n\n");
 
