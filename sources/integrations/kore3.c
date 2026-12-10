@@ -29,6 +29,10 @@ static void up_case(char *from, char *to) {
 	to[index] = 0;
 }
 
+static bool has_metal_argument_buffer_entry(global *g) {
+	return (!get_type(g->type)->built_in && !has_attribute(&g->attributes, add_name("indexed"))) || is_texture(g->type) || is_sampler(g->type);
+}
+
 static const char *type_string(type_id type) {
 	if (type == float_id) {
 		return "float";
@@ -2124,43 +2128,29 @@ void kore3_export(char *directory, api_kind api) {
 				for (size_t global_index = 0; global_index < set->globals.size; ++global_index) {
 					global *g = get_global(set->globals.globals[global_index]);
 
-					if (!get_type(g->type)->built_in && !has_attribute(&g->attributes, add_name("indexed"))) {
+					if (has_metal_argument_buffer_entry(g)) {
 						fprintf(output, "\tMTLArgumentDescriptor* descriptor%zu = [MTLArgumentDescriptor argumentDescriptor];\n", index);
 						fprintf(output, "\tdescriptor%zu.index = %zu;\n", index, index);
-						fprintf(output, "\tdescriptor%zu.dataType = MTLDataTypePointer;\n\n", index);
-						index += 1;
-					}
-					else if (is_texture(g->type)) {
-						fprintf(output, "\tMTLArgumentDescriptor* descriptor%zu = [MTLArgumentDescriptor argumentDescriptor];\n", index);
-						fprintf(output, "\tdescriptor%zu.index = %zu;\n", index, index);
-						fprintf(output, "\tdescriptor%zu.dataType = MTLDataTypeTexture;\n\n", index);
-						index += 1;
-					}
-					else if (is_sampler(g->type)) {
-						fprintf(output, "\tMTLArgumentDescriptor* descriptor%zu = [MTLArgumentDescriptor argumentDescriptor];\n", index);
-						fprintf(output, "\tdescriptor%zu.index = %zu;\n", index, index);
-						fprintf(output, "\tdescriptor%zu.dataType = MTLDataTypeSampler;\n\n", index);
+
+						if (!get_type(g->type)->built_in && !has_attribute(&g->attributes, add_name("indexed"))) {
+							fprintf(output, "\tdescriptor%zu.dataType = MTLDataTypePointer;\n\n", index);
+						}
+						else if (is_texture(g->type)) {
+							fprintf(output, "\tdescriptor%zu.dataType = MTLDataTypeTexture;\n\n", index);
+						}
+						else {
+							fprintf(output, "\tdescriptor%zu.dataType = MTLDataTypeSampler;\n\n", index);
+						}
+
 						index += 1;
 					}
 				}
 
 				fprintf(output, "\tid<MTLArgumentEncoder> argument_encoder = [metal_device newArgumentEncoderWithArguments: @[");
+				fprintf(output, "descriptor0");
 
-				bool first = true;
-				index      = 0;
-
-				for (size_t global_index = 0; global_index < set->globals.size; ++global_index) {
-					global *g = get_global(set->globals.globals[global_index]);
-					if (!has_attribute(&g->attributes, add_name("indexed"))) {
-						if (first) {
-							fprintf(output, "descriptor%zu", index);
-							first = false;
-						}
-						else {
-							fprintf(output, ", descriptor%zu", index);
-						}
-						index += 1;
-					}
+				for (size_t descriptor_index = 1; descriptor_index < index; ++descriptor_index) {
+					fprintf(output, ", descriptor%zu", descriptor_index);
 				}
 				fprintf(output, "]];\n\n");
 
