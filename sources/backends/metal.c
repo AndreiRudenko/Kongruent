@@ -305,15 +305,45 @@ static void write_globals(char *code, size_t *offset) {
 	}
 }
 
-static bool var_name(variable var, char *output_name) {
-	global *g = NULL;
-
-	for (global_id j = 0; get_global(j) != NULL && get_global(j)->type != NO_TYPE; ++j) {
-		if (get_global(j)->var_index == var.index) {
-			g = get_global(j);
-			break;
+static global *global_of_var(uint64_t var_index) {
+	for (global_id i = 0; get_global(i) != NULL && get_global(i)->type != NO_TYPE; ++i) {
+		if (get_global(i)->var_index == var_index) {
+			return get_global(i);
 		}
 	}
+
+	return NULL;
+}
+
+static size_t argument_buffer_index(function *f, uint64_t var_index) {
+	global *g = global_of_var(var_index);
+
+	if (g == NULL || g->sets_count == 0 || g->sets[0]->name == add_name("root_constants") || f->descriptor_set_group_index == UINT32_MAX) {
+		return 0;
+	}
+
+	descriptor_set_group *group = get_descriptor_set_group(f->descriptor_set_group_index);
+	size_t                index = 0;
+
+	for (size_t group_index = 0; group_index < group->size; ++group_index) {
+		descriptor_set *set = group->values[group_index];
+
+		if (set->name == add_name("root_constants")) {
+			continue;
+		}
+
+		if (set == g->sets[0]) {
+			return index;
+		}
+
+		index += 1;
+	}
+
+	return 0;
+}
+
+static bool var_name(function *f, variable var, char *output_name) {
+	global *g = global_of_var(var.index);
 
 	if (g == NULL || has_attribute(&g->attributes, add_name("indexed"))) {
 		sprintf(output_name, "_%" PRIu64, var.index);
@@ -323,7 +353,7 @@ static bool var_name(variable var, char *output_name) {
 		return true;
 	}
 	else {
-		sprintf(output_name, "argument_buffer0._%" PRIu64, var.index);
+		sprintf(output_name, "argument_buffer%zu._%" PRIu64, argument_buffer_index(f, var.index), var.index);
 	}
 
 	return false;
@@ -364,7 +394,7 @@ static void write_functions(char *code, size_t *offset) {
 
 			descriptor_set_group *set_group = get_descriptor_set_group(f->descriptor_set_group_index);
 
-			size_t argument_buffer_index = 0;
+			size_t argument_buffer_name_index = 0;
 
 			for (size_t set_index = 0; set_index < set_group->size; ++set_index) {
 				descriptor_set *set = set_group->values[set_index];
@@ -379,8 +409,8 @@ static void write_functions(char *code, size_t *offset) {
 				}
 				else {
 					buffers_offset += sprintf(&buffers[buffers_offset], ", constant %s& argument_buffer%zu [[buffer(%zu)]]", get_name(set->name),
-					                          argument_buffer_index, buffer_index);
-					argument_buffer_index += 1;
+					                          argument_buffer_name_index, buffer_index);
+					argument_buffer_name_index += 1;
 				}
 
 				buffer_index += 1;
@@ -473,7 +503,7 @@ static void write_functions(char *code, size_t *offset) {
 				}
 
 				char from_name[256];
-				bool root_constant = var_name(o->op_load_access_list.from, from_name);
+				bool root_constant = var_name(f, o->op_load_access_list.from, from_name);
 
 				indent(code, offset, indentation);
 				*offset += sprintf(&code[*offset], "%s _%" PRIu64 " = ", type_string(o->op_load_access_list.to.type.type), o->op_load_access_list.to.index);
@@ -544,7 +574,7 @@ static void write_functions(char *code, size_t *offset) {
 				indent(code, offset, indentation);
 
 				char to_name[256];
-				var_name(o->op_store_access_list.to, to_name);
+				var_name(f, o->op_store_access_list.to, to_name);
 
 				*offset += sprintf(&code[*offset], "%s", to_name);
 
@@ -658,38 +688,43 @@ static void write_functions(char *code, size_t *offset) {
 				if (o->op_call.func == add_name("sample")) {
 					check(o->op_call.parameters_size == 3, context, "sample requires three parameters");
 
-					variable image_var = o->op_call.parameters[0];
+					variable image_var      = o->op_call.parameters[0];
+					size_t   image_buffer   = argument_buffer_index(f, image_var.index);
+					size_t   sampler_buffer = argument_buffer_index(f, o->op_call.parameters[1].index);
 
 					if (get_type(o->op_call.parameters[0].type.type)->tex_kind == TEXTURE_KIND_2D_ARRAY) {
-						*offset +=
-						    sprintf(&code[*offset],
-						            "%s _%" PRIu64 " = argument_buffer0._%" PRIu64 ".sample(argument_buffer0._%" PRIu64 ", _%" PRIu64 ".xy, _%" PRIu64 ".z);\n",
-						            type_string(o->op_call.var.type.type), o->op_call.var.index, image_var.index, o->op_call.parameters[1].index,
-						            o->op_call.parameters[2].index, o->op_call.parameters[2].index);
+						*offset += sprintf(&code[*offset],
+						                   "%s _%" PRIu64 " = argument_buffer%zu._%" PRIu64 ".sample(argument_buffer%zu._%" PRIu64 ", _%" PRIu64
+						                   ".xy, _%" PRIu64 ".z);\n",
+						                   type_string(o->op_call.var.type.type), o->op_call.var.index, image_buffer, image_var.index, sampler_buffer,
+						                   o->op_call.parameters[1].index, o->op_call.parameters[2].index, o->op_call.parameters[2].index);
 					}
 					else {
 						if (is_depth(get_type(image_var.type.type)->tex_format)) {
 							*offset += sprintf(&code[*offset],
-							                   "%s _%" PRIu64 " = argument_buffer0._%" PRIu64 ".sample(argument_buffer0._%" PRIu64 ", _%" PRIu64 ").r;\n",
-							                   type_string(o->op_call.var.type.type), o->op_call.var.index, image_var.index, o->op_call.parameters[1].index,
-							                   o->op_call.parameters[2].index);
+							                   "%s _%" PRIu64 " = argument_buffer%zu._%" PRIu64 ".sample(argument_buffer%zu._%" PRIu64 ", _%" PRIu64 ").r;\n",
+							                   type_string(o->op_call.var.type.type), o->op_call.var.index, image_buffer, image_var.index, sampler_buffer,
+							                   o->op_call.parameters[1].index, o->op_call.parameters[2].index);
 						}
 						else {
 							*offset += sprintf(&code[*offset],
-							                   "%s _%" PRIu64 " = argument_buffer0._%" PRIu64 ".sample(argument_buffer0._%" PRIu64 ", _%" PRIu64 ");\n",
-							                   type_string(o->op_call.var.type.type), o->op_call.var.index, image_var.index, o->op_call.parameters[1].index,
-							                   o->op_call.parameters[2].index);
+							                   "%s _%" PRIu64 " = argument_buffer%zu._%" PRIu64 ".sample(argument_buffer%zu._%" PRIu64 ", _%" PRIu64 ");\n",
+							                   type_string(o->op_call.var.type.type), o->op_call.var.index, image_buffer, image_var.index, sampler_buffer,
+							                   o->op_call.parameters[1].index, o->op_call.parameters[2].index);
 						}
 					}
 				}
 				else if (o->op_call.func == add_name("sample_lod")) {
 					check(o->op_call.parameters_size == 4, context, "sample_lod requires four parameters");
 
-					*offset +=
-					    sprintf(&code[*offset],
-					            "%s _%" PRIu64 " = argument_buffer0._%" PRIu64 ".sample(argument_buffer0._%" PRIu64 ", _%" PRIu64 ", level(_%" PRIu64 "));\n",
-					            type_string(o->op_call.var.type.type), o->op_call.var.index, o->op_call.parameters[0].index, o->op_call.parameters[1].index,
-					            o->op_call.parameters[2].index, o->op_call.parameters[3].index);
+					size_t image_buffer   = argument_buffer_index(f, o->op_call.parameters[0].index);
+					size_t sampler_buffer = argument_buffer_index(f, o->op_call.parameters[1].index);
+
+					*offset += sprintf(&code[*offset],
+					                   "%s _%" PRIu64 " = argument_buffer%zu._%" PRIu64 ".sample(argument_buffer%zu._%" PRIu64 ", _%" PRIu64 ", level(_%" PRIu64
+					                   "));\n",
+					                   type_string(o->op_call.var.type.type), o->op_call.var.index, image_buffer, o->op_call.parameters[0].index,
+					                   sampler_buffer, o->op_call.parameters[1].index, o->op_call.parameters[2].index, o->op_call.parameters[3].index);
 				}
 				else if (o->op_call.func == add_name("group_id")) {
 					check(o->op_call.parameters_size == 0, context, "group_id can not have a parameter");
