@@ -2548,6 +2548,137 @@ void kore3_export(char *directory, api_kind api) {
 
 				fprintf(output, "\n\tkong_fill_%s_set(set->set.device, set);\n", get_name(set->name));
 			}
+			else if (api == API_METAL) {
+				size_t index = 0;
+				for (size_t global_index = 0; global_index < set->globals.size; ++global_index) {
+					global *g = get_global(set->globals.globals[global_index]);
+
+					if (has_metal_argument_buffer_entry(g)) {
+						fprintf(output, "\tMTLArgumentDescriptor* descriptor%zu = [MTLArgumentDescriptor argumentDescriptor];\n", index);
+						fprintf(output, "\tdescriptor%zu.index = %zu;\n", index, index);
+
+						if (!get_type(g->type)->built_in && !has_attribute(&g->attributes, add_name("indexed"))) {
+							fprintf(output, "\tdescriptor%zu.dataType = MTLDataTypePointer;\n\n", index);
+						}
+						else if (is_texture(g->type)) {
+							fprintf(output, "\tdescriptor%zu.dataType = MTLDataTypeTexture;\n\n", index);
+						}
+						else {
+							fprintf(output, "\tdescriptor%zu.dataType = MTLDataTypeSampler;\n\n", index);
+						}
+
+						index += 1;
+					}
+				}
+
+				if (index > 0) {
+					fprintf(output, "\tid<MTLBuffer> metal_argument_buffer = (__bridge id<MTLBuffer>)set->set.argument_buffer.metal.buffer;\n");
+					fprintf(output, "\tid<MTLDevice> metal_device = metal_argument_buffer.device;\n\n");
+
+					fprintf(output, "\tid<MTLArgumentEncoder> argument_encoder = [metal_device newArgumentEncoderWithArguments: @[");
+					fprintf(output, "descriptor0");
+
+					for (size_t descriptor_index = 1; descriptor_index < index; ++descriptor_index) {
+						fprintf(output, ", descriptor%zu", descriptor_index);
+					}
+					fprintf(output, "]];\n\n");
+
+					fprintf(output, "\t[argument_encoder setArgumentBuffer:metal_argument_buffer offset:0];\n\n");
+				}
+
+				fprintf(output, "\tfor (uint32_t update_index = 0; update_index < updates_count; ++update_index) {\n");
+				fprintf(output, "\t\tswitch (updates[update_index].kind) {\n");
+
+				index = 0;
+				for (size_t global_index = 0; global_index < set->globals.size; ++global_index) {
+					global *g = get_global(set->globals.globals[global_index]);
+
+					bool has_kind = !get_type(g->type)->built_in || g->type == bvh_type_id || is_texture(g->type) || is_sampler(g->type) ||
+					                get_type(g->type)->array_size != 0;
+					if (!has_kind) {
+						continue;
+					}
+
+					char set_name[256];
+					up_case(get_name(set->name), set_name);
+
+					char g_name[256];
+					up_case(get_name(g->name), g_name);
+
+					fprintf(output, "\t\tcase %s_SET_UPDATE_%s: {\n", set_name, g_name);
+
+					if (!get_type(g->type)->built_in) {
+						if (!has_attribute(&g->attributes, add_name("indexed"))) {
+							fprintf(output, "\t\t\tid<MTLBuffer> buffer = (__bridge id<MTLBuffer>)updates[update_index].%s->metal.buffer;\n",
+							        get_name(g->name));
+							fprintf(output, "\t\t\t[argument_encoder setBuffer: buffer offset: 0 atIndex: %zu];\n", index);
+							index += 1;
+						}
+
+						fprintf(output, "\t\t\tset->%s = updates[update_index].%s;\n", get_name(g->name), get_name(g->name));
+					}
+					else if (is_texture(g->type) && get_type(g->type)->array_size == UINT32_MAX) {
+						index += 1;
+					}
+					else if (is_texture(g->type)) {
+						fprintf(output, "\t\t\tif (set->%s_view != NULL) {\n", get_name(g->name));
+						fprintf(output, "\t\t\t\tCFRelease(set->%s_view);\n", get_name(g->name));
+						fprintf(output, "\t\t\t}\n");
+						fprintf(output, "\t\t\tid<MTLTexture> texture = (__bridge id<MTLTexture>)updates[update_index].%s.texture->metal.texture;\n",
+						        get_name(g->name));
+
+						if (get_type(g->type)->tex_kind != TEXTURE_KIND_NONE) {
+							if (get_type(g->type)->tex_kind == TEXTURE_KIND_2D) {
+								fprintf(output,
+								        "\t\t\tid<MTLTexture> view = [texture newTextureViewWithPixelFormat:texture.pixelFormat textureType:MTLTextureType2D "
+								        "levels:NSMakeRange(updates[update_index].%s.base_mip_level, updates[update_index].%s.mip_level_count) "
+								        "slices:NSMakeRange(updates[update_index].%s.base_array_layer, updates[update_index].%s.array_layer_count)];\n",
+								        get_name(g->name), get_name(g->name), get_name(g->name), get_name(g->name));
+							}
+							else if (get_type(g->type)->tex_kind == TEXTURE_KIND_2D_ARRAY) {
+								fprintf(
+								    output,
+								    "\t\t\tid<MTLTexture> view = [texture newTextureViewWithPixelFormat:texture.pixelFormat textureType:MTLTextureType2DArray "
+								    "levels:NSMakeRange(updates[update_index].%s.base_mip_level, updates[update_index].%s.mip_level_count) "
+								    "slices:NSMakeRange(updates[update_index].%s.base_array_layer, updates[update_index].%s.array_layer_count)];\n",
+								    get_name(g->name), get_name(g->name), get_name(g->name), get_name(g->name));
+							}
+							else if (get_type(g->type)->tex_kind == TEXTURE_KIND_CUBE) {
+								fprintf(output,
+								        "\t\t\tid<MTLTexture> view = [texture newTextureViewWithPixelFormat:texture.pixelFormat textureType:MTLTextureTypeCube "
+								        "levels:NSMakeRange(updates[update_index].%s.base_mip_level, updates[update_index].%s.mip_level_count) "
+								        "slices:NSMakeRange(updates[update_index].%s.base_array_layer, updates[update_index].%s.array_layer_count)];\n",
+								        get_name(g->name), get_name(g->name), get_name(g->name), get_name(g->name));
+							}
+							else {
+								// TODO
+								assert(false);
+							}
+						}
+
+						fprintf(output, "\t\t\t[argument_encoder setTexture: view atIndex: %zu];\n", index);
+						fprintf(output, "\t\t\tset->%s_view = (__bridge_retained void*)view;\n", get_name(g->name));
+						fprintf(output, "\t\t\tset->%s = updates[update_index].%s;\n", get_name(g->name), get_name(g->name));
+						index += 1;
+					}
+					else if (is_sampler(g->type)) {
+						fprintf(output, "\t\t\tid<MTLSamplerState> sampler = (__bridge id<MTLSamplerState>)updates[update_index].%s->metal.sampler;\n",
+						        get_name(g->name));
+						fprintf(output, "\t\t\t[argument_encoder setSamplerState: sampler atIndex: %zu];\n", index);
+						fprintf(output, "\t\t\tset->%s = updates[update_index].%s;\n", get_name(g->name), get_name(g->name));
+						index += 1;
+					}
+					else {
+						fprintf(output, "\t\t\tset->%s = updates[update_index].%s;\n", get_name(g->name), get_name(g->name));
+					}
+
+					fprintf(output, "\t\t\tbreak;\n");
+					fprintf(output, "\t\t}\n");
+				}
+
+				fprintf(output, "\t\t}\n");
+				fprintf(output, "\t}\n");
+			}
 			else if (api == API_VULKAN) {
 				size_t other_count    = 0;
 				size_t sampler_count  = 0;
