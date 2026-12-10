@@ -2467,7 +2467,25 @@ void kore3_export(char *directory, api_kind api) {
 			if (api == API_DIRECT3D12) {
 				fprintf(output, "\tkore_d3d12_descriptor_set_destroy(&set->set);\n");
 			}
-			fprintf(output, "}\n");
+			else if (api == API_METAL) {
+				for (size_t global_index = 0; global_index < set->globals.size; ++global_index) {
+					global *g = get_global(set->globals.globals[global_index]);
+
+					if (is_texture(g->type) && get_type(g->type)->array_size != UINT32_MAX) {
+						fprintf(output, "\tif (set->%s_view != NULL) {\n", get_name(g->name));
+						fprintf(output, "\t\tCFRelease(set->%s_view);\n", get_name(g->name));
+						fprintf(output, "\t\tset->%s_view = NULL;\n", get_name(g->name));
+						fprintf(output, "\t}\n");
+					}
+				}
+
+				fprintf(output, "\n");
+
+				fprintf(output, "\tif (set->set.argument_buffer.metal.buffer != NULL) {\n");
+				fprintf(output, "\t\tkore_gpu_buffer_destroy(&set->set.argument_buffer);\n");
+				fprintf(output, "\t}\n");
+			}
+			fprintf(output, "}\n\n");
 
 			fprintf(output, "void kong_update_%s_set(%s_set *set, %s_set_update *updates, uint32_t updates_count) {\n", get_name(set->name),
 			        get_name(set->name), get_name(set->name));
