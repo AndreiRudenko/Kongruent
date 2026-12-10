@@ -2122,8 +2122,6 @@ void kore3_export(char *directory, api_kind api) {
 				fprintf(output, "}\n\n");
 			}
 			else if (api == API_METAL) {
-				fprintf(output, "\tid<MTLDevice> metal_device = (__bridge id<MTLDevice>)device->metal.device;\n\n");
-
 				size_t index = 0;
 				for (size_t global_index = 0; global_index < set->globals.size; ++global_index) {
 					global *g = get_global(set->globals.globals[global_index]);
@@ -2146,18 +2144,26 @@ void kore3_export(char *directory, api_kind api) {
 					}
 				}
 
-				fprintf(output, "\tid<MTLArgumentEncoder> argument_encoder = [metal_device newArgumentEncoderWithArguments: @[");
-				fprintf(output, "descriptor0");
+				if (index > 0) {
+					fprintf(output, "\tid<MTLDevice> metal_device = (__bridge id<MTLDevice>)device->metal.device;\n\n");
 
-				for (size_t descriptor_index = 1; descriptor_index < index; ++descriptor_index) {
-					fprintf(output, ", descriptor%zu", descriptor_index);
+					fprintf(output, "\tid<MTLArgumentEncoder> argument_encoder = [metal_device newArgumentEncoderWithArguments: @[");
+					fprintf(output, "descriptor0");
+
+					for (size_t descriptor_index = 1; descriptor_index < index; ++descriptor_index) {
+						fprintf(output, ", descriptor%zu", descriptor_index);
+					}
+					fprintf(output, "]];\n\n");
+
+					fprintf(output,
+					        "\tkore_metal_device_create_descriptor_set_buffer(device, [argument_encoder encodedLength], &set->set.argument_buffer);\n\n");
+
+					fprintf(output, "\tid<MTLBuffer> metal_argument_buffer = (__bridge id<MTLBuffer>)set->set.argument_buffer.metal.buffer;\n\n");
+					fprintf(output, "\t[argument_encoder setArgumentBuffer:metal_argument_buffer offset:0];\n\n");
 				}
-				fprintf(output, "]];\n\n");
-
-				fprintf(output, "\tkore_metal_device_create_descriptor_set_buffer(device, [argument_encoder encodedLength], &set->set.argument_buffer);\n\n");
-
-				fprintf(output, "\tid<MTLBuffer> metal_argument_buffer = (__bridge id<MTLBuffer>)set->set.argument_buffer.metal.buffer;\n\n");
-				fprintf(output, "\t[argument_encoder setArgumentBuffer:metal_argument_buffer offset:0];\n\n");
+				else {
+					fprintf(output, "\tset->set.argument_buffer.metal.buffer = NULL;\n\n");
+				}
 
 				index = 0;
 				for (size_t global_index = 0; global_index < set->globals.size; ++global_index) {
